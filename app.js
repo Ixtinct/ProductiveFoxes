@@ -5,12 +5,15 @@ const COLORS = [['prussian','Prussian blue'],['sea','Sea blue'],['pine','Pine gr
 const PICS = [['pagoda','Pagoda'],['coast','Village'],['wave','Wave and Fuji'],['lanterns','Lanterns'],['serpent','Serpent'],['tea','Tea']];
 const INKS = [['rice','Rice paper'],['moon','Moonlight']];
 const SIZES = [['small','Small',62,6],['medium','Medium',76,4],['large','Large',100,2]]; // name, label, desktop square in px, phone columns
+const TABS = ['mine', 'ours', 'partner'];
 const KEY = 'notebook:note:', SETTINGS = 'notebook:settings', TRASH_DAYS = 30, MAX_FILE = 20e6;
 const $ = id => document.getElementById(id);
 const ICONS = {
   back:'M15 5l-7 7 7 7', plus:'M12 5v14M5 12h14', x:'M6 6l12 12M18 6L6 18', menu:'M5 7h14M5 12h14M5 17h14',
   pin:'M9 4h6l-1 6 4 4H6l4-4zM12 14v6', send:'M4 12l16-8-6 16-3-7z', trash:'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
   check:'M4 5h7v7H4zM5.5 8.5l1.7 1.7L10 7M14 8.5h6M4 16h16M4 20h10', picture:'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9h.01',
+  users:'M9 11a3.2 3.2 0 1 0 0-6.4A3.2 3.2 0 0 0 9 11zM3 19c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5M16 5a3 3 0 0 1 0 5.8M17.5 13.8c2.1.6 3.5 2.5 3.5 5.2',
+  copy:'M8 8h11v11H8zM5 15V5h10', file:'M6 3h8l4 4v14H6zM14 3v4h4',
   sync:'M5 10a7 7 0 0 1 12-3l2 2M19 5v4h-4M19 14a7 7 0 0 1-12 3l-2-2M5 19v-4h4',
   open:'M4 19V6h6l2 2h8v11zM12 11v5M9.5 13.5h5', save:'M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14', restore:'M5 12a7 7 0 1 0 2-5M5 4v4h4'
 };
@@ -31,7 +34,7 @@ function h(tag, props = {}, ...kids) {
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 
 /* ---------- Storage ---------- */
-let notes = new Map(), settings = { color: 'prussian', nextPic: 0, ink: 'rice', size: 'medium' }, open = null, dirty = false, saveTimer = 0;
+let notes = new Map(), settings = { color: 'prussian', nextPic: 0, ink: 'rice', size: 'medium', tab: 'mine' }, open = null, dirty = false, saveTimer = 0;
 
 const span = (v, max) => Number.isInteger(v) && v >= 2 && v <= max ? v : 0; // 0 means the usual size
 function clean(raw) { // Accept only known fields; anything from a file passes through here.
@@ -45,7 +48,8 @@ function clean(raw) { // Accept only known fields; anything from a file passes t
     color: COLORS.some(c => c[0] === raw.color) ? raw.color : 'prussian',
     pic: PICS.some(p => p[0] === raw.pic) ? raw.pic : 'pagoda',
     pinned: !!raw.pinned, created: +raw.created || Date.now(), updated: +raw.updated || Date.now(), deleted: +raw.deleted || 0,
-    w: span(raw.w, 12), h: span(raw.h, 10), order: Number.isFinite(raw.order) ? raw.order : null
+    w: span(raw.w, 12), h: span(raw.h, 10), order: Number.isFinite(raw.order) ? raw.order : null,
+    space: raw.space === 'ours' ? 'ours' : '', from: typeof raw.from === 'string' ? raw.from : '', seen: !!raw.seen, by: typeof raw.by === 'string' ? raw.by : ''
   };
 }
 function load() {
@@ -61,6 +65,7 @@ function load() {
   if (!COLORS.some(c => c[0] === settings.color)) settings.color = 'prussian';
   if (!INKS.some(c => c[0] === settings.ink)) settings.ink = 'rice';
   if (!SIZES.some(c => c[0] === settings.size)) settings.size = 'medium';
+  if (!TABS.includes(settings.tab)) settings.tab = 'mine';
   // Notes from before notes could be moved start in the order they were shown: newest first.
   const unplaced = [...notes.values()].filter(n => n.order === null).sort((a, b) => a.updated - b.updated);
   for (const n of unplaced) { n.order = topOrder(); put(n); }
@@ -74,6 +79,7 @@ function store(n) { // Save on this device only
 function drop(id) { Sync.dropped(id); notes.delete(id); try { localStorage.removeItem(KEY + id); } catch {} }
 function saveSettings() { try { localStorage.setItem(SETTINGS, JSON.stringify(settings)); } catch {} }
 const topOrder = () => Math.min(1, ...[...notes.values()].filter(n => n.order !== null).map(n => n.order)) - 1;
+const tabOf = n => n.space === 'ours' ? 'ours' : n.from ? 'partner' : 'mine';
 const isEmpty = n => !n.title.trim() && n.blocks.every(b => !b.text.trim());
 const fingerprint = n => JSON.stringify([n.title, n.blocks]);
 
@@ -145,13 +151,19 @@ function card(n) {
       const d = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key]; if (!e.altKey || !d) return;
       e.preventDefault(); const to = d < 0 ? c.previousElementSibling : c.nextElementSibling;
       if (to) { d < 0 ? to.before(c) : to.after(c); place(c); e.target.focus(); } } }),
-    lines, n.pinned ? h('span', { className: 'pinmark' }, icon('pin')) : null,
+    lines, footer(n), n.pinned ? h('span', { className: 'pinmark' }, icon('pin')) : null,
     h('button', { type: 'button', className: 'grip', title: 'Pull to resize', 'aria-label': 'Resize note: ' + name + '. Use the arrow keys.', onkeydown: e => {
       const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!d) return;
       e.preventDefault(); const [w, k] = dims(n); resize(c, n, w + d[0], k + d[1]); put(n); } }));
   c.querySelector('.grip').addEventListener('pointerdown', e => startResize(e, c, n));
   c.addEventListener('pointerdown', e => startMove(e, c));
   applySize(c, n); watcher.observe(c); return c;
+}
+function footer(n) { // Who touched it, for notes that involve someone else
+  const tab = tabOf(n); if (tab === 'mine') return null;
+  const live = tab === 'ours' && Sync.editorOf(n.id);
+  const text = tab === 'partner' ? (n.seen ? 'From ' : 'New from ') + Sync.nameOf(n.from) : live ? live + ' is editing now' : n.by ? 'Edited by ' + Sync.nameOf(n.by) : 'Shared';
+  return h('div', { className: 'who' + (live || tab === 'partner' && !n.seen ? ' hot' : '') }, text);
 }
 const phone = matchMedia('(max-width:699px)');
 let columns = 4, square = 76, gap = 22;
@@ -223,37 +235,60 @@ function label(n) {
   const t = n.title.trim() || (n.blocks.find(b => b.text.trim()) || { text: '' }).text.trim().split('\n')[0];
   return t ? (t.length > 60 ? t.slice(0, 60) + '…' : t) : 'Untitled note';
 }
+function renderTabs() {
+  const fresh = [...notes.values()].filter(n => !n.deleted && tabOf(n) === 'partner' && !n.seen).length;
+  const names = { mine: 'Mine', ours: 'Ours', partner: 'From ' + Sync.partnerName() };
+  $('tabs').hidden = !Sync.available;
+  $('tabs').replaceChildren(...TABS.map(t => h('button', { type: 'button', className: 'tab', 'aria-pressed': String(settings.tab === t), onclick: () => showTab(t) }, h('span', {}, names[t]),
+    t === 'partner' && fresh ? h('b', { className: 'badge', 'aria-label': fresh + ' new' }, String(fresh)) : null)));
+}
+function showTab(t) { settings.tab = t; saveSettings(); if (open) return; $('search').value = ''; render(); scrollTo(0, 0); }
 function render() {
-  const q = $('search').value.trim().toLowerCase(), main = $('notes');
+  const typed = $('search').value.trim(), q = typed.toLowerCase(), main = $('notes');
+  if (!Sync.available) settings.tab = 'mine';
+  watcher.disconnect(); measure(); renderTabs();
   const live = [...notes.values()].filter(n => !n.deleted);
-  watcher.disconnect(); measure();
   const hit = live.filter(n => !q || (n.title + '\n' + n.blocks.map(b => b.text).join('\n')).toLowerCase().includes(q)).sort((a, b) => a.order - b.order);
-  const pinned = hit.filter(n => n.pinned), rest = hit.filter(n => !n.pinned), out = [];
-  if (!hit.length) {
-    out.push(q ? h('div', { className: 'empty' }, h('p', {}, `No notes match “${$('search').value.trim()}”.`))
-      : h('div', { className: 'empty' }, h('p', {}, 'Your notebook is empty. Start a note, or open a file you sent from another device.'),
-        h('button', { type: 'button', className: 'icon accent', onclick: () => $('file').click() }, icon('open'), 'Open a file')));
+  const out = [], grid = list => h('div', { className: 'grid' }, ...list.map(card));
+  if (q) { // Search looks through every tab
+    for (const [t, name] of [['mine', 'Mine'], ['ours', 'Ours'], ['partner', 'From ' + Sync.partnerName()]]) { const l = hit.filter(n => tabOf(n) === t); if (l.length) { if (Sync.available) out.push(h('h2', {}, name)); out.push(grid(l)); } }
+    if (!out.length) out.push(h('div', { className: 'empty' }, h('p', {}, `No notes match “${typed}”.`)));
+  } else {
+    const tab = settings.tab, here = hit.filter(n => tabOf(n) === tab), pinned = here.filter(n => n.pinned), rest = here.filter(n => !n.pinned), trouble = tab !== 'mine' && Sync.sharingProblem();
+    if (trouble) out.push(h('div', { className: 'notice' }, h('span', {}, trouble), Sync.on ? null : h('button', { type: 'button', className: 'icon accent', onclick: Sync.panel }, 'Sign in')));
+    if (!here.length && !trouble) {
+      const text = tab === 'ours' ? 'Nothing here yet. Tap New to start a note you both can edit, or open one of yours and choose Share.' : tab === 'partner' ? `Notes ${Sync.partnerName()} sends you show up here.`
+        : 'Your notebook is empty. Start a note, or open a file you sent from another device.';
+      out.push(h('div', { className: 'empty' }, h('p', {}, text), tab === 'mine' ? h('button', { type: 'button', className: 'icon accent', onclick: () => $('file').click() }, icon('open'), 'Open a file') : null));
+    }
+    if (pinned.length) out.push(h('h2', {}, 'Pinned'), grid(pinned));
+    if (rest.length) { if (pinned.length) out.push(h('h2', {}, 'Other notes')); out.push(grid(rest)); }
   }
-  if (pinned.length) out.push(h('h2', {}, 'Pinned'), h('div', { className: 'grid' }, ...pinned.map(card)));
-  if (rest.length) { if (pinned.length) out.push(h('h2', {}, 'Other notes')); out.push(h('div', { className: 'grid' }, ...rest.map(card))); }
   main.replaceChildren(...out);
 }
 
 /* ---------- Editor ---------- */
 function newNote() {
-  const n = clean({ blocks: [], order: topOrder(), color: settings.color, pic: PICS[settings.nextPic % PICS.length][0] });
+  const ours = settings.tab === 'ours' && Sync.on; if (settings.tab !== 'mine' && !ours) settings.tab = 'mine';
+  const n = clean({ blocks: [], space: ours ? 'ours' : '', order: topOrder(), color: settings.color, pic: PICS[settings.nextPic % PICS.length][0] });
   settings.nextPic = (settings.nextPic + 1) % PICS.length; saveSettings();
   notes.set(n.id, n); openNote(n.id, true);
 }
 function openNote(id, fresh) {
   const n = notes.get(id); if (!n || n.deleted) return;
   open = n; dirty = false;
+  if (n.from && !n.seen) { n.seen = true; put(n); }
+  Sync.editing(n.space === 'ours' ? id : '');
   history.pushState({ note: id }, '');
   $('list').hidden = true; $('editor').hidden = false;
   renderEditor();
   if (fresh) $('editor').querySelector('.title').focus();
 }
-function changed() { dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 300); }
+let dirtySince = 0;
+function changed() { // Save shortly after a pause. Shared notes also save while you keep typing, so the other person can follow along.
+  if (!dirty) dirtySince = Date.now(); dirty = true; clearTimeout(saveTimer);
+  saveTimer = setTimeout(flush, open && open.space === 'ours' ? Math.max(0, Math.min(300, dirtySince + 800 - Date.now())) : 300);
+}
 function flush() {
   clearTimeout(saveTimer);
   if (!open || !dirty) return;
@@ -264,6 +299,7 @@ function finishClose() { // Runs after Back, whether from the button or the phon
   flush();
   const id = open.id;
   if (isEmpty(open)) drop(id);
+  Sync.editing(''); ui = null;
   open = null; $('editor').hidden = true; $('editor').replaceChildren(); $('list').hidden = false; render();
   const c = document.querySelector(`[data-id="${CSS.escape(id)}"]`); if (c) c.querySelector('.cover').focus({ preventScroll: true });
 }
@@ -271,15 +307,19 @@ function fit(t) { if (!CSS.supports('field-sizing', 'content')) { t.style.height
 function area(value, props) {
   return h('textarea', { value, rows: 1, spellcheck: true, ...props });
 }
+let ui = null; // Parts of the open note that can change while it is open
 function renderEditor() {
   const n = open, ed = $('editor');
   const pin = h('button', { type: 'button', className: 'icon' + (n.pinned ? ' on' : ''), 'aria-pressed': String(n.pinned), onclick: () => { n.pinned = !n.pinned; put(n); pin.classList.toggle('on', n.pinned); pin.setAttribute('aria-pressed', n.pinned); } }, icon('pin'), 'Pin');
   const page = h('div', { className: 'n page' });
   const scroll = h('div', { className: 'scroll', onclick: e => { if (e.target === scroll) focusBlock(n.blocks.length - 1, true); } });
   const foot = h('div', { className: 'bar foot' });
+  const clip = h('div', { className: 'clip' }), who = h('span', { className: 'whobar', role: 'status' }); page.append(clip, scroll);
   const paint = () => {
     page.className = `n page ${n.color}${n.pic === 'coast' ? ' i-coast-page' : ''}`;
-    page.replaceChildren(h('div', { className: 'clip' }, h('i', { className: 't' }), h('i', { className: 'w i-' + n.pic })), scroll);
+    clip.replaceChildren(h('i', { className: 't' }), h('i', { className: 'w i-' + n.pic }));
+    pin.classList.toggle('on', n.pinned); pin.setAttribute('aria-pressed', n.pinned);
+    const f = footer(n); who.textContent = f ? f.textContent : ''; who.className = 'whobar' + (f && f.classList.contains('hot') ? ' hot' : '');
     foot.replaceChildren(
       h('button', { type: 'button', className: 'icon', title: 'Checklist', 'aria-label': 'Checklist', onpointerdown: e => e.preventDefault(), onclick: toggleCheck }, icon('check')),
       ...swatches(n.color, c => { n.color = c; put(n); paint(); }, 'Note color'),
@@ -291,14 +331,32 @@ function renderEditor() {
   scroll.append(title, h('div', { id: 'blocks' }));
   ed.replaceChildren(
     h('div', { className: 'bar' },
-      h('button', { type: 'button', className: 'icon', onclick: () => history.back() }, icon('back'), 'Notes'), h('span', { className: 'sp' }), pin,
-      h('button', { type: 'button', className: 'icon accent', onclick: () => { flush(); isEmpty(n) ? toast('Write something first, then send it.') : sendSheet([n], label(n)); } }, icon('send'), 'Send'),
+      h('button', { type: 'button', className: 'icon', onclick: () => history.back() }, icon('back'), 'Notes'), h('span', { className: 'sp' }, who), pin,
+      h('button', { type: 'button', className: 'icon accent', onclick: () => { flush(); isEmpty(n) ? toast('Write something first, then share it.') : shareSheet(n); } }, icon('send'), 'Share'),
       h('button', { type: 'button', className: 'icon', title: 'Delete', 'aria-label': 'Delete note', onclick: deleteOpen }, icon('trash'))),
     h('div', { className: 'desk' }, page), foot);
-  paint(); renderBlocks(); fit(title);
+  ui = { n, paint, title }; paint(); renderBlocks(); fit(title);
 }
-
-let current = 0;
+const rows = new WeakMap(); // Block -> its line on screen
+let current = null;
+/* Bring in someone else's changes without disturbing the line being typed on. */
+function patchOpen(n, data) {
+  const { title, blocks: next, ...rest } = structuredClone(data); Object.assign(n, rest);
+  if (title !== n.title) {
+    const t = ui.title, focused = document.activeElement === t, at = moveCaret(n.title, title, t.selectionEnd);
+    n.title = t.value = title; if (focused) t.setSelectionRange(at, at); fit(t);
+  }
+  if (!Merge.same(n.blocks, next)) {
+    const old = n.blocks, map = Merge.align(old, next, Merge.blockScore), box = $('blocks'), keep = new Map();
+    old.forEach((b, i) => { const m = map[i] < 0 ? null : next[map[i]]; if (m && m.type === b.type) keep.set(map[i], b); else if (rows.get(b)) rows.get(b).el.remove(); });
+    n.blocks = next.map((m, i) => { const b = keep.get(i) || m; if (b !== m) { b.done = m.done; if (b.text !== m.text) rows.get(b).setText(m.text); rows.get(b).mark(); } return b; });
+    let spot = box.firstChild;
+    for (const b of n.blocks) { const row = rows.get(b) && rows.get(b).el.isConnected ? rows.get(b) : makeRow(b); if (row.el === spot) spot = spot.nextSibling; else box.insertBefore(row.el, spot); }
+    box.querySelectorAll('textarea').forEach(fit);
+  }
+  ui.paint();
+}
+function moveCaret(before, after, at) { const [p, q] = Merge.ends(before, after); return at <= p ? at : at >= before.length - q ? at + after.length - before.length : Math.min(p, after.length); }
 /* A line in the editor. The box shows short links; b.text always holds the full addresses. */
 function lineEditor(b, props, onText) {
   const view = h('div', { className: 'view', 'aria-hidden': 'true' });
@@ -311,6 +369,7 @@ function lineEditor(b, props, onText) {
     view.replaceChildren(...linked(ps).map(x => { if (x.tagName) x.tabIndex = -1; return x; })); fit(t);
   };
   t.rawAt = side => toRaw(base, side === 'end' ? t.selectionEnd : t.selectionStart, 'end');
+  t.setText = text => { const focused = document.activeElement === t, at = focused ? moveCaret(b.text, text, t.rawAt('end')) : null; b.text = text; sync(-1, at); };
   t.setRaw = raw => { const c = toShown(base, raw); t.setSelectionRange(c, c); };
   t.addEventListener('input', e => {
     // Compare with the last known text to find the one stretch that changed.
@@ -339,20 +398,24 @@ function lineEditor(b, props, onText) {
   sync();
   return { t, el: h('div', { className: 'line' }, t, view) };
 }
+function makeRow(b) {
+  const n = open, check = b.type === 'check', at = () => n.blocks.indexOf(b);
+  const { t, el } = lineEditor(b, { placeholder: check ? 'List item' : n.blocks.length === 1 ? 'Write a note' : '', 'aria-label': check ? 'List item' : 'Note text',
+    onfocus: () => { current = b; }, onkeydown: e => blockKey(e, at(), t) },
+    () => check && b.text.includes('\n') ? (splitCheck(at()), true) : false); // Enter on phone keyboards, or pasted lines
+  const row = { el, setText: t.setText, mark() {} };
+  if (check) {
+    const tick = h('button', { type: 'button', role: 'checkbox', 'aria-label': 'Done: ' + (b.text || 'list item'), onclick: () => { b.done = !b.done; row.mark(); changed(); } }, h('span', { className: 'box' }));
+    row.mark = () => { tick.setAttribute('aria-checked', b.done); tick.firstChild.classList.toggle('on', b.done); t.classList.toggle('done', b.done); };
+    row.el = h('div', { className: 'check' }, tick, el,
+      h('button', { type: 'button', className: 'rm', 'aria-label': 'Remove item', onclick: () => { n.blocks.splice(at(), 1); if (!n.blocks.length) n.blocks.push({ type: 'text', text: '' }); changed(); renderBlocks(); } }, icon('x')));
+    row.mark();
+  }
+  rows.set(b, row); return row;
+}
 function renderBlocks(focus, caret) {
-  const n = open, box = $('blocks');
-  box.replaceChildren(...n.blocks.map((b, i) => {
-    const check = b.type === 'check';
-    const { t, el } = lineEditor(b, { placeholder: check ? 'List item' : n.blocks.length === 1 ? 'Write a note' : '', 'aria-label': check ? 'List item' : 'Note text',
-      className: b.done ? 'done' : '', onfocus: () => { current = i; }, onkeydown: e => blockKey(e, i, t) },
-      () => check && b.text.includes('\n') ? (splitCheck(i), true) : false); // Enter on phone keyboards, or pasted lines
-    if (!check) return el;
-    const tick = h('button', { type: 'button', role: 'checkbox', 'aria-checked': String(b.done), 'aria-label': 'Done: ' + (b.text || 'list item'), onclick: () => {
-      b.done = !b.done; tick.setAttribute('aria-checked', b.done); tick.firstChild.classList.toggle('on', b.done); t.classList.toggle('done', b.done); changed(); } },
-      h('span', { className: 'box' + (b.done ? ' on' : '') }));
-    return h('div', { className: 'check' }, tick, el,
-      h('button', { type: 'button', className: 'rm', 'aria-label': 'Remove item', onclick: () => { n.blocks.splice(i, 1); if (!n.blocks.length) n.blocks.push({ type: 'text', text: '' }); changed(); renderBlocks(); } }, icon('x')));
-  }));
+  const box = $('blocks');
+  box.replaceChildren(...open.blocks.map(b => makeRow(b).el));
   box.querySelectorAll('textarea').forEach(fit);
   if (focus != null) focusBlock(focus, false, caret);
 }
@@ -381,7 +444,7 @@ function mergeText(i) { // Join text block i with text neighbors, keeping the ca
   renderBlocks(i, caret);
 }
 function toggleCheck() {
-  const n = open, i = Math.min(current, n.blocks.length - 1), b = n.blocks[i], t = $('blocks').querySelectorAll('textarea')[i];
+  const n = open, i = n.blocks.includes(current) ? n.blocks.indexOf(current) : n.blocks.length - 1, b = n.blocks[i], t = $('blocks').querySelectorAll('textarea')[i];
   if (b.type === 'check') { n.blocks[i] = { type: 'text', text: b.text }; changed(); return mergeText(i); }
   const active = document.activeElement === t, s = active ? t.rawAt('start') : b.text.length, f = active ? t.rawAt('end') : s;
   const from = b.text.lastIndexOf('\n', s - 1) + 1; let to = b.text.indexOf('\n', f); if (to < 0) to = b.text.length;
@@ -396,7 +459,7 @@ function deleteOpen() {
   const n = open; flush();
   if (!isEmpty(n)) {
     n.deleted = Date.now(); n.pinned = false; put(n);
-    toast('Note deleted', 'Undo', () => { n.deleted = 0; put(n); render(); });
+    toast(n.space === 'ours' ? 'Deleted for both of you' : 'Note deleted', 'Undo', () => { n.deleted = 0; put(n); render(); });
   }
   history.back();
 }
@@ -427,6 +490,27 @@ function menuSheet() {
     choice('Note size', SIZES, 'size', () => { if (!open) render(); }), choice('Ink', INKS, 'ink', applyAppColor),
     h('h4', {}, 'App color'), colors, closeBtn());
 }
+function shareSheet(n) {
+  if (!Sync.available) return sendSheet([n], label(n));
+  const who = Sync.partnerName(), tab = tabOf(n), trouble = Sync.sharingProblem();
+  const together = () => { rehome(n, 'ours'); sheet.close(); showTab('ours'); ui.paint(); toast(`Now in Ours. ${who} can edit it too.`); };
+  const mine = () => { rehome(n, ''); sheet.close(); showTab('mine'); ui.paint(); toast(tab === 'ours' ? `Now private. It’s gone from ${who}’s notebook.` : 'Moved to Mine.'); };
+  const send = async () => { sheet.close(); toast('Sending…'); try { await Sync.sendCopy(n); toast(`Sent to ${who}.`); } catch (e) { toast(e.message); } };
+  showSheet('Share', h('p', {}, tab === 'ours' ? `You and ${who} can both edit this note.` : tab === 'partner' ? `${Sync.nameOf(n.from)} sent you this copy. Only you see your changes.` : 'This note is private.'),
+    trouble ? h('div', { className: 'notice' }, h('span', {}, trouble), Sync.on ? null : h('button', { type: 'button', className: 'icon accent', onclick: Sync.panel }, 'Sign in')) : null,
+    ...(trouble ? [] : [
+      row('send', 'Send a copy to ' + who, 'Theirs to keep, separate from yours', send),
+      tab === 'ours' ? row('copy', 'Copy to Mine', 'The shared note stays in Ours', () => { put(clean({ ...structuredClone(n), id: newId(), space: '', from: '', by: '', order: topOrder(), pinned: false })); sheet.close(); toast('Copied to Mine.'); })
+        : row('users', 'Work on it together', 'Moves to Ours, where you can both edit it', together),
+      tab === 'mine' ? null : row('check', tab === 'ours' ? 'Make private' : 'Move to Mine', tab === 'ours' ? `Moves to Mine and leaves ${who}’s notebook` : '', mine)]),
+    row('file', 'Send as a file', 'For email, other apps or a backup', () => sendSheet([n], label(n))), closeBtn());
+}
+function rehome(n, space) { // Moving between Mine and Ours gives the note a new id, so the two places never mix
+  flush(); const old = n.id, was = n.space, left = { ...structuredClone(n), deleted: Date.now(), pinned: false };
+  Object.assign(n, { id: newId(), space, from: '', seen: false, by: '', order: topOrder(), updated: Date.now() }); put(n);
+  if (was === 'ours') put(clean(left)); else drop(old); // Leaving Ours: it stays in Recently deleted for a while
+  Sync.editing(space === 'ours' ? n.id : '');
+}
 function pictureSheet(pick) {
   const grid = h('div', { className: 'pics' }, ...PICS.map(([id, name]) => h('button', { type: 'button', className: 'pic', 'aria-pressed': String(open.pic === id), onclick: () => { pick(id); sheet.close(); } }, h('i', { className: 'i-' + id }), h('b', {}, name))));
   showSheet('Picture', grid, closeBtn());
@@ -434,12 +518,12 @@ function pictureSheet(pick) {
 function trashSheet() {
   const bin = [...notes.values()].filter(n => n.deleted).sort((a, b) => b.deleted - a.deleted);
   showSheet('Recently deleted', h('p', {}, bin.length ? `Notes are erased ${TRASH_DAYS} days after you delete them.` : 'Nothing here.'),
-    ...bin.map(n => h('div', { className: 'row' }, h('span', {}, label(n)),
+    ...bin.map(n => h('div', { className: 'row' }, h('span', {}, label(n), n.space === 'ours' ? h('small', {}, 'From Ours') : ''),
       h('button', { type: 'button', className: 'icon accent', onclick: () => { n.deleted = 0; put(n); render(); trashSheet(); } }, icon('restore'), 'Restore'),
       h('button', { type: 'button', className: 'icon danger', 'aria-label': 'Erase forever: ' + label(n), title: 'Erase forever', onclick: () => eraseSheet(n) }, icon('trash')))), closeBtn());
 }
 function eraseSheet(n) {
-  showSheet('Erase this note?', h('p', {}, `“${label(n)}” will be gone for good${Sync.on ? ' on all your devices' : ' on this device'}.`),
+  showSheet('Erase this note?', h('p', {}, `“${label(n)}” will be gone for good${n.space === 'ours' ? ' for both of you' : Sync.on ? ' on all your devices' : ' on this device'}.`),
     h('div', { className: 'acts' }, h('button', { type: 'button', className: 'icon', onclick: trashSheet }, 'Keep it'),
       h('button', { type: 'button', className: 'icon danger', onclick: () => { drop(n.id); trashSheet(); } }, icon('trash'), 'Erase')));
 }
@@ -448,14 +532,14 @@ function eraseSheet(n) {
 function makeFile(list, name) {
   const safe = name.replace(/[^\p{L}\p{N} _-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 50) || 'Note';
   const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const data = { app: 'notebook', version: 1, notes: list.map(({ deleted, ...n }) => n) };
+  const data = { app: 'notebook', version: 1, notes: list.map(({ deleted, space, from, seen, by, ...n }) => n) };
   // .txt because Android's share sheet refuses unfamiliar file types.
   return new File([JSON.stringify(data, null, 1)], `${safe}${list.length > 1 || name === 'Notebook' ? ' ' + day : ''}.notebook.txt`, { type: 'text/plain' });
 }
 function sendSheet(list, name) {
   const file = makeFile(list, name), can = navigator.canShare && navigator.canShare({ files: [file] });
   showSheet(list.length > 1 ? `Send ${list.length} notes` : 'Send a copy',
-    h('p', {}, 'On the other device, open Notebook, then Menu, then Open a file. The copy is separate from this one.'),
+    h('p', {}, 'On the other device, open Notebook, then Menu, then Open a file.'),
     can ? row('send', 'Share', 'Quick Share, email, Drive and more', async () => {
       try { await navigator.share({ files: [file], title: file.name }); sheet.close(); }
       catch (e) { if (e.name !== 'AbortError') toast('Sharing didn’t work here. Try Save as a file.'); }
@@ -474,7 +558,7 @@ function importTexts(texts) {
     const incoming = data.notes.map(clean).filter(n => n && !isEmpty(n)).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).reverse();
     for (const n of incoming) {
       if (have.has(fingerprint(n))) { same++; continue; }
-      n.id = newId(); n.deleted = 0; n.order = topOrder(); // Always a new copy, so nothing here is overwritten.
+      n.id = newId(); n.deleted = 0; n.space = n.from = n.by = ''; n.order = topOrder(); // Always a new copy, so nothing here is overwritten.
       if (put(n)) { added++; have.add(fingerprint(n)); } else { notes.delete(n.id); failed++; }
     }
   }

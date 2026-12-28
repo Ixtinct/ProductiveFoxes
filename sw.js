@@ -1,8 +1,8 @@
 'use strict';
 // App code: newest version when online, saved copy when offline.
 // Art and fonts: saved copy right away, refreshed in the background.
-const CACHE = 'notebook-app-v3', INBOX = 'notebook-inbox';
-const FILES = ['./', 'app.css', 'app.js', 'sync.js', 'sync-config.js', 'firebase.js', 'manifest.webmanifest', 'kalam.woff2', 'icon-192.png', 'icon-512.png', 'maskable-512.png',
+const CACHE = 'notebook-app-v4', INBOX = 'notebook-inbox';
+const FILES = ['./', 'app.css', 'app.js', 'sync.js', 'merge.js', 'sync-config.js', 'firebase.js', 'manifest.webmanifest', 'kalam.woff2', 'icon-192.png', 'icon-512.png', 'maskable-512.png',
   ...['pagoda', 'coast', 'coast-tall', 'wave', 'lanterns', 'serpent', 'tea', 'papyrus'].map(n => `${n}.webp`)];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys()
