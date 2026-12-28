@@ -1,9 +1,9 @@
 'use strict';
 // App code: newest version when online, saved copy when offline.
 // Art and fonts: saved copy right away, refreshed in the background.
-const CACHE = 'notebook-app-v1', INBOX = 'notebook-inbox';
-const FILES = ['./', 'app.css', 'app.js', 'manifest.webmanifest', 'fonts/kalam.woff2', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png',
-  ...['pagoda', 'coast', 'coast-tall', 'wave', 'lanterns', 'serpent', 'tea', 'papyrus'].map(n => `art/${n}.webp`)];
+const CACHE = 'notebook-app-v2', INBOX = 'notebook-inbox';
+const FILES = ['./', 'app.css', 'app.js', 'manifest.webmanifest', 'kalam.woff2', 'icon-192.png', 'icon-512.png', 'maskable-512.png',
+  ...['pagoda', 'coast', 'coast-tall', 'wave', 'lanterns', 'serpent', 'tea', 'papyrus'].map(n => `${n}.webp`)];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys()
   .then(ks => Promise.all(ks.filter(k => k.startsWith('notebook-app-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
@@ -20,7 +20,7 @@ self.addEventListener('fetch', e => {
   if (e.request.method === 'POST' && url.pathname.endsWith('/share-target')) return e.respondWith(receive(e.request));
   if (e.request.method !== 'GET') return;
   const page = e.request.mode === 'navigate', key = page ? './' : url.origin + url.pathname, req = page ? './' : e.request.url;
-  if (/\/(art|fonts|icons)\//.test(url.pathname)) {
+  if (/\.(webp|png|woff2)$/.test(url.pathname)) {
     const fresh = refresh(req, key); e.waitUntil(fresh.catch(() => {}));
     return e.respondWith(fromCache(key).then(c => c || fresh));
   }
