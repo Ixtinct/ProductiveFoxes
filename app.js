@@ -3,6 +3,8 @@
    unless the person sends them. */
 const COLORS = [['prussian','Prussian blue'],['sea','Sea blue'],['pine','Pine green'],['sunset','Sunset coral'],['straw','Straw gold'],['stone','Shore stone']];
 const PICS = [['pagoda','Pagoda'],['coast','Village'],['wave','Wave and Fuji'],['lanterns','Lanterns'],['serpent','Serpent'],['tea','Tea']];
+const INKS = [['rice','Rice paper'],['moon','Moonlight']];
+const SIZES = [['small','Small',62,6],['medium','Medium',76,4],['large','Large',100,2]]; // name, label, desktop square in px, phone columns
 const KEY = 'notebook:note:', SETTINGS = 'notebook:settings', TRASH_DAYS = 30, MAX_FILE = 20e6;
 const $ = id => document.getElementById(id);
 const ICONS = {
@@ -28,8 +30,9 @@ function h(tag, props = {}, ...kids) {
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 
 /* ---------- Storage ---------- */
-let notes = new Map(), settings = { color: 'prussian', nextPic: 0 }, open = null, dirty = false, saveTimer = 0;
+let notes = new Map(), settings = { color: 'prussian', nextPic: 0, ink: 'rice', size: 'medium' }, open = null, dirty = false, saveTimer = 0;
 
+const span = (v, max) => Number.isInteger(v) && v >= 2 && v <= max ? v : 0; // 0 means the usual size
 function clean(raw) { // Accept only known fields; anything from a file passes through here.
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.blocks)) return null;
   const blocks = raw.blocks.slice(0, 5000).filter(b => b && typeof b.text === 'string')
@@ -40,7 +43,8 @@ function clean(raw) { // Accept only known fields; anything from a file passes t
     blocks: blocks.length ? blocks : [{ type: 'text', text: '' }],
     color: COLORS.some(c => c[0] === raw.color) ? raw.color : 'prussian',
     pic: PICS.some(p => p[0] === raw.pic) ? raw.pic : 'pagoda',
-    pinned: !!raw.pinned, created: +raw.created || Date.now(), updated: +raw.updated || Date.now(), deleted: +raw.deleted || 0
+    pinned: !!raw.pinned, created: +raw.created || Date.now(), updated: +raw.updated || Date.now(), deleted: +raw.deleted || 0,
+    w: span(raw.w, 12), h: span(raw.h, 10), order: Number.isFinite(raw.order) ? raw.order : null
   };
 }
 function load() {
@@ -54,6 +58,11 @@ function load() {
     }
   } catch { toast('This browser is blocking storage, so notes can’t be saved here.'); }
   if (!COLORS.some(c => c[0] === settings.color)) settings.color = 'prussian';
+  if (!INKS.some(c => c[0] === settings.ink)) settings.ink = 'rice';
+  if (!SIZES.some(c => c[0] === settings.size)) settings.size = 'medium';
+  // Notes from before notes could be moved start in the order they were shown: newest first.
+  const unplaced = [...notes.values()].filter(n => n.order === null).sort((a, b) => a.updated - b.updated);
+  for (const n of unplaced) { n.order = topOrder(); put(n); }
 }
 function put(n) {
   notes.set(n.id, n);
@@ -62,6 +71,7 @@ function put(n) {
 }
 function drop(id) { notes.delete(id); try { localStorage.removeItem(KEY + id); } catch {} }
 function saveSettings() { try { localStorage.setItem(SETTINGS, JSON.stringify(settings)); } catch {} }
+const topOrder = () => Math.min(1, ...[...notes.values()].filter(n => n.order !== null).map(n => n.order)) - 1;
 const isEmpty = n => !n.title.trim() && n.blocks.every(b => !b.text.trim());
 const fingerprint = n => JSON.stringify([n.title, n.blocks]);
 
@@ -73,22 +83,139 @@ function setAppColor(id) {
   settings.color = id; saveSettings(); applyAppColor();
 }
 function applyAppColor() {
-  document.body.className = settings.color;
+  document.body.className = settings.color + ' ink-' + settings.ink;
   $('appcolors').replaceChildren(...swatches(settings.color, setAppColor, 'App color'));
   document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.body).getPropertyValue('--h').trim();
 }
+
+/* ---------- Links: notes keep the full address, screens show a short one ---------- */
+const LINK = /\b(?:https?:\/\/|www\.)[^\s<>"]+/gi;
+function linkInfo(raw) {
+  let u; try { u = new URL(/^www\./i.test(raw) ? 'https://' + raw : raw); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.')) return null;
+  let host = u.hostname.replace(/^www\./, ''); if (host.length > 30) host = host.slice(0, 29) + '…';
+  const tail = u.pathname.replace(/\/$/, '') + u.search + u.hash, parts = u.pathname.split('/').filter(Boolean);
+  let shown = host + tail;
+  if (shown.length > 28) shown = parts.length > 1 && parts[0].length < 16 ? `${host}/${parts[0]}/…` : `${host}/${(parts[0] || '').slice(0, 6)}…`;
+  return { href: u.href, shown };
+}
+// Split text into plain and link pieces. A link touching `typingAt` stays full length while it is being typed.
+function pieces(text, typingAt = -1) {
+  const out = []; let at = 0;
+  const add = (raw, link) => { if (raw) out.push(link ? { raw, shown: link.shown, href: link.href } : { raw, shown: raw }); };
+  for (const m of text.matchAll(LINK)) {
+    let raw = m[0].replace(/[.,;:!?'’”]+$/, '');
+    while (raw.endsWith(')') && raw.split('(').length < raw.split(')').length) raw = raw.slice(0, -1);
+    const link = linkInfo(raw); if (!link) continue;
+    if (typingAt > m.index && typingAt <= m.index + raw.length) link.shown = raw;
+    add(text.slice(at, m.index)); add(raw, link); at = m.index + raw.length;
+  }
+  add(text.slice(at)); return out;
+}
+const shownText = ps => ps.map(p => p.shown).join('');
+function toShown(ps, raw) { let r = 0, s = 0; for (const p of ps) { if (raw <= r + p.raw.length) return p.raw === p.shown ? s + raw - r : raw === r ? s : s + p.shown.length; r += p.raw.length; s += p.shown.length; } return s; }
+function toRaw(ps, shown, side) { // Positions inside a short link move to its start or end, so a link is edited as one piece.
+  let r = 0, s = 0;
+  for (const p of ps) {
+    if (shown <= s + p.shown.length) return p.raw === p.shown ? r + shown - s : shown === s ? r : shown === s + p.shown.length ? r + p.raw.length : side === 'start' ? r : r + p.raw.length;
+    r += p.raw.length; s += p.shown.length;
+  }
+  return r;
+}
+function anchor(p) { return h('a', { href: p.href, target: '_blank', rel: 'noopener noreferrer', title: p.href, draggable: false }, p.shown); }
+const linked = ps => ps.map(p => p.href ? anchor(p) : p.shown);
+
+/* ---------- Cards ---------- */
 function card(n) {
-  const lines = h('span', { className: 'lines' });
-  if (n.title.trim()) lines.append(h('span', { className: 'title' }, n.title));
+  const lines = h('div', { className: 'lines' });
+  if (n.title.trim()) lines.append(h('div', { className: 'title' }, n.title));
   let used = 0;
   for (const b of n.blocks) {
-    if (used > 1500) break;
-    const text = b.text.slice(0, 1500); used += text.length + 20;
-    if (b.type === 'check') lines.append(h('span', { className: 'c' + (b.done ? ' done' : '') }, h('span', { className: 'box' + (b.done ? ' on' : '') }), text || ' '));
-    else if (text.trim()) lines.append(h('span', {}, text));
+    if (used > 2500) break;
+    if (!b.text.trim()) continue;
+    const text = b.text.slice(0, 2500); used += text.length + 20;
+    lines.append(b.type === 'check' ? h('div', { className: 'c' + (b.done ? ' done' : '') }, h('span', { className: 'box' + (b.done ? ' on' : '') }), ...linked(pieces(text))) : h('div', { className: 'txt' }, ...linked(pieces(text))));
   }
-  return h('button', { type: 'button', className: `n card ${n.color}${n.pic === 'coast' ? ' wide' : ''}`, 'aria-label': 'Open note: ' + label(n) + (n.pinned ? ', pinned' : ''), onclick: () => openNote(n.id), 'data-id': n.id },
-    h('i', { className: 'g' }), h('i', { className: 't' }), h('i', { className: 'w i-' + n.pic }), n.pinned ? h('span', { className: 'pinmark' }, icon('pin')) : null, lines);
+  const name = label(n), art = h('i', { className: 'w' });
+  const c = h('div', { className: 'n card ' + n.color, 'data-id': n.id },
+    h('i', { className: 'g' }), h('i', { className: 't' }), art,
+    h('button', { type: 'button', className: 'cover', 'aria-label': 'Open note: ' + name + (n.pinned ? ', pinned' : ''), title: '', onclick: () => openNote(n.id), onkeydown: e => {
+      const d = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key]; if (!e.altKey || !d) return;
+      e.preventDefault(); const to = d < 0 ? c.previousElementSibling : c.nextElementSibling;
+      if (to) { d < 0 ? to.before(c) : to.after(c); place(c); e.target.focus(); } } }),
+    lines, n.pinned ? h('span', { className: 'pinmark' }, icon('pin')) : null,
+    h('button', { type: 'button', className: 'grip', title: 'Pull to resize', 'aria-label': 'Resize note: ' + name + '. Use the arrow keys.', onkeydown: e => {
+      const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!d) return;
+      e.preventDefault(); const [w, k] = dims(n); resize(c, n, w + d[0], k + d[1]); put(n); } }));
+  c.querySelector('.grip').addEventListener('pointerdown', e => startResize(e, c, n));
+  c.addEventListener('pointerdown', e => startMove(e, c));
+  applySize(c, n); watcher.observe(c); return c;
+}
+const phone = matchMedia('(max-width:699px)');
+let columns = 4, square = 76, gap = 22;
+function measure() { // Work out the grid for this window and the chosen note size.
+  const s = SIZES.find(x => x[0] === settings.size), main = $('notes'), cs = getComputedStyle(main);
+  const room = main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  gap = phone.matches ? 18 : 22;
+  if (phone.matches) { columns = s[3]; square = (room - gap * (columns - 1)) / columns; }
+  else { square = s[2]; columns = Math.max(2, Math.floor((room + gap) / (square + gap))); }
+  main.style.setProperty('--cols', columns); main.style.setProperty('--c', square + 'px'); main.style.setProperty('--gap', gap + 'px');
+}
+function dims(n) { return [Math.min(n.w || (n.pic === 'coast' ? 4 : 2), columns), n.h || 3]; }
+function applySize(c, n) { const [w, k] = dims(n); c.style.gridColumn = 'span ' + w; c.style.gridRow = 'span ' + k; }
+function resize(c, n, w, k) { n.w = Math.max(2, Math.min(columns, 12, w)); n.h = Math.max(2, Math.min(10, k)); applySize(c, n); }
+function paintArt(c) { // Show the whole picture, whatever shape the note is.
+  const n = notes.get(c.dataset.id), W = c.clientWidth, H = c.clientHeight, el = c.querySelector('.w'); if (!n || !W || !el) return;
+  let pic = n.pic, ratio = 600 / 760;
+  if (pic === 'coast') { if (W / H > 1.15) ratio = 1600 / 893; else pic = 'coast-tall'; }
+  let w = W, k = W / ratio; if (k > H && W / H > ratio * 1.25) { k = H; w = H * ratio; }
+  const fade = w < W - 2 ? 'linear-gradient(90deg,transparent,#000 22%)' : k < H - 2 ? 'linear-gradient(transparent,#000 16%)' : 'none';
+  el.className = 'w i-' + pic;
+  Object.assign(el.style, { width: w + 'px', height: Math.min(k, H) + 'px', backgroundSize: `${w}px ${k}px`, webkitMask: fade, mask: fade });
+}
+const watcher = new ResizeObserver(es => es.forEach(e => paintArt(e.target)));
+
+function startResize(e, c, n) {
+  if (e.button) return; e.preventDefault(); e.stopPropagation();
+  const grip = e.currentTarget, [w, k] = dims(n), x = e.clientX, y = e.clientY + scrollY; grip.setPointerCapture(e.pointerId); c.classList.add('sizing');
+  const move = v => resize(c, n, w + Math.round((v.clientX - x) / (square + gap)), k + Math.round((v.clientY + scrollY - y) / (square * .78 + gap)));
+  const end = () => { grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', end); grip.removeEventListener('pointercancel', end); c.classList.remove('sizing'); put(n); };
+  grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', end); grip.addEventListener('pointercancel', end);
+}
+let moving = null;
+function startMove(e, c) { // Mouse: drag straight away. Touch: press and hold first, so scrolling still works.
+  if (e.button || moving) return;
+  const touch = e.pointerType !== 'mouse', m = { c, on: false, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, last: 0, id: e.pointerId };
+  const begin = () => { m.on = true; c.classList.add('moving'); document.body.classList.add('dragging'); getSelection().removeAllRanges(); if (touch && navigator.vibrate) navigator.vibrate(15); tick(); };
+  const tick = () => { if (!m.on) return; const edge = 70, top = 60; // Scroll when held near the top or bottom
+    if (m.y < top + edge) scrollBy(0, -Math.ceil((top + edge - m.y) / 7)); else if (m.y > innerHeight - edge) scrollBy(0, Math.ceil((m.y - innerHeight + edge) / 7));
+    shift(m); m.raf = requestAnimationFrame(tick); };
+  const move = v => { if (v.pointerId !== m.id) return; m.x = v.clientX; m.y = v.clientY; if (m.on) return;
+    if (Math.hypot(m.x - m.sx, m.y - m.sy) > 7) touch ? stop() : begin(); };
+  const block = v => { if (m.on) v.preventDefault(); };
+  const stop = () => {
+    clearTimeout(m.hold); cancelAnimationFrame(m.raf); removeEventListener('pointermove', move); removeEventListener('pointerup', stop); removeEventListener('pointercancel', stop); removeEventListener('touchmove', block); moving = null;
+    if (!m.on) return; m.on = false; c.classList.remove('moving'); document.body.classList.remove('dragging'); place(c);
+    const swallow = v => { v.preventDefault(); v.stopPropagation(); }; addEventListener('click', swallow, { capture: true, once: true }); setTimeout(() => removeEventListener('click', swallow, true), 60); // A drag is not a tap
+  };
+  moving = m; if (touch) m.hold = setTimeout(begin, 380);
+  addEventListener('pointermove', move); addEventListener('pointerup', stop); addEventListener('pointercancel', stop); addEventListener('touchmove', block, { passive: false });
+}
+function shift(m) {
+  if (performance.now() - m.last < 150) return;
+  const over = document.elementsFromPoint(m.x, m.y).map(q => q.closest('.card')).filter(Boolean);
+  if (!over.length || over.includes(m.c) || over[0].parentNode !== m.c.parentNode) return; // Pinned notes stay among pinned notes
+  m.last = performance.now(); const all = [...m.c.parentNode.children];
+  all.indexOf(m.c) < all.indexOf(over[0]) ? over[0].after(m.c) : over[0].before(m.c);
+}
+function place(c) { // Save the new position between its neighbors.
+  const n = notes.get(c.dataset.id), at = el => el ? notes.get(el.dataset.id).order : null; if (!n) return;
+  const a = at(c.previousElementSibling), b = at(c.nextElementSibling);
+  n.order = a === null ? (b === null ? n.order : b - 1) : b === null ? a + 1 : (a + b) / 2;
+  if (a !== null && b !== null && !(a < n.order && n.order < b)) { // No room left between them: renumber
+    const seq = [...c.parentNode.children].map(x => notes.get(x.dataset.id)), rest = [...notes.values()].filter(x => !seq.includes(x)).sort((p, q) => p.order - q.order);
+    [...seq, ...rest].forEach((x, i) => { x.order = i; put(x); });
+  } else put(n);
 }
 function label(n) {
   const t = n.title.trim() || (n.blocks.find(b => b.text.trim()) || { text: '' }).text.trim().split('\n')[0];
@@ -97,7 +224,8 @@ function label(n) {
 function render() {
   const q = $('search').value.trim().toLowerCase(), main = $('notes');
   const live = [...notes.values()].filter(n => !n.deleted);
-  const hit = live.filter(n => !q || (n.title + '\n' + n.blocks.map(b => b.text).join('\n')).toLowerCase().includes(q)).sort((a, b) => b.updated - a.updated);
+  watcher.disconnect(); measure();
+  const hit = live.filter(n => !q || (n.title + '\n' + n.blocks.map(b => b.text).join('\n')).toLowerCase().includes(q)).sort((a, b) => a.order - b.order);
   const pinned = hit.filter(n => n.pinned), rest = hit.filter(n => !n.pinned), out = [];
   if (!hit.length) {
     out.push(q ? h('div', { className: 'empty' }, h('p', {}, `No notes match “${$('search').value.trim()}”.`))
@@ -111,7 +239,7 @@ function render() {
 
 /* ---------- Editor ---------- */
 function newNote() {
-  const n = clean({ blocks: [], color: settings.color, pic: PICS[settings.nextPic % PICS.length][0] });
+  const n = clean({ blocks: [], order: topOrder(), color: settings.color, pic: PICS[settings.nextPic % PICS.length][0] });
   settings.nextPic = (settings.nextPic + 1) % PICS.length; saveSettings();
   notes.set(n.id, n); openNote(n.id, true);
 }
@@ -135,7 +263,7 @@ function finishClose() { // Runs after Back, whether from the button or the phon
   const id = open.id;
   if (isEmpty(open)) drop(id);
   open = null; $('editor').hidden = true; $('editor').replaceChildren(); $('list').hidden = false; render();
-  const c = document.querySelector(`[data-id="${CSS.escape(id)}"]`); if (c) c.focus({ preventScroll: true });
+  const c = document.querySelector(`[data-id="${CSS.escape(id)}"]`); if (c) c.querySelector('.cover').focus({ preventScroll: true });
 }
 function fit(t) { if (!CSS.supports('field-sizing', 'content')) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; } }
 function area(value, props) {
@@ -167,22 +295,60 @@ function renderEditor() {
     h('div', { className: 'desk' }, page), foot);
   paint(); renderBlocks(); fit(title);
 }
+
 let current = 0;
+/* A line in the editor. The box shows short links; b.text always holds the full addresses. */
+function lineEditor(b, props, onText) {
+  const view = h('div', { className: 'view', 'aria-hidden': 'true' });
+  const t = area('', { ...props });
+  let base = [], before = '';
+  const sync = (typingAt, caret) => {
+    const ps = pieces(b.text, typingAt), s = shownText(ps);
+    if (t.value !== s) { t.value = s; if (caret != null) { const c = toShown(ps, caret); t.setSelectionRange(c, c); } }
+    base = ps; before = s; view.hidden = false;
+    view.replaceChildren(...linked(ps).map(x => { if (x.tagName) x.tabIndex = -1; return x; })); fit(t);
+  };
+  t.rawAt = side => toRaw(base, side === 'end' ? t.selectionEnd : t.selectionStart, 'end');
+  t.setRaw = raw => { const c = toShown(base, raw); t.setSelectionRange(c, c); };
+  t.addEventListener('input', e => {
+    // Compare with the last known text to find the one stretch that changed.
+    const now = t.value; let p = 0, q = 0; const max = Math.min(now.length, before.length), caret = t.selectionEnd;
+    while (p < max && p < caret && now[p] === before[p]) p++;
+    while (q < max - p && now[now.length - 1 - q] === before[before.length - 1 - q]) q++;
+    let ins = now.slice(p, now.length - q); const gone = before.length - q - p;
+    const from = toRaw(base, p, gone ? 'start' : 'end'), to = toRaw(base, before.length - q, 'end'), old = b.text, cutOut = old.slice(from, to);
+    const pasted = /(?:https?:\/\/|www\.)\S+\.\S+$/i.test(ins) && ins.length > 9 && (e.inputType === 'insertFromPaste' || !e.isComposing);
+    if (pasted && !/^\s/.test(old.slice(to))) ins += ' ';
+    b.text = old.slice(0, from) + ins + old.slice(to); changed();
+    if (onText && onText()) return;
+    // Keep an address full length only while it is being typed or corrected, not when backspacing up to a short one.
+    let r0 = 0; const midLink = base.some(x => { const hit = x.href && x.raw === x.shown && from > r0 && from <= r0 + x.raw.length; r0 += x.raw.length; return hit; });
+    const at = from + ins.length, typingAt = ins || midLink ? at : -1, next = pieces(b.text, typingAt);
+    if (e.isComposing && shownText(next) !== now) { view.hidden = true; return fit(t); } // Let the phone keyboard finish its word first
+    sync(typingAt, at);
+    if (!ins && !midLink && pieces(cutOut).some(x => x.href && x.shown !== x.raw) && gone < 3) toast('Link removed', 'Undo', () => { if (open && open.blocks.includes(b)) { b.text = old; changed(); renderBlocks(); } });
+  });
+  t.addEventListener('compositionend', () => setTimeout(() => { if (t.isConnected && view.hidden) { const at = b.text.length - (t.value.length - t.selectionEnd); sync(at, at); } }));
+  t.addEventListener('blur', () => { if (t.isConnected) sync(); });
+  const raw = kind => e => { if (t.selectionStart === t.selectionEnd) return; // Copying gives the full address
+    const a = toRaw(base, t.selectionStart, 'start'), z = toRaw(base, t.selectionEnd, 'end'); e.preventDefault(); e.clipboardData.setData('text/plain', b.text.slice(a, z));
+    if (kind === 'cut') { b.text = b.text.slice(0, a) + b.text.slice(z); changed(); sync(-1, a); } };
+  t.addEventListener('copy', raw('copy')); t.addEventListener('cut', raw('cut'));
+  sync();
+  return { t, el: h('div', { className: 'line' }, t, view) };
+}
 function renderBlocks(focus, caret) {
   const n = open, box = $('blocks');
   box.replaceChildren(...n.blocks.map((b, i) => {
-    const t = area(b.text, { placeholder: b.type === 'check' ? 'List item' : n.blocks.length === 1 ? 'Write a note' : '', 'aria-label': b.type === 'check' ? 'List item' : 'Note text',
-      className: b.done ? 'done' : '', onfocus: () => { current = i; },
-      oninput: () => {
-        if (b.type === 'check' && t.value.includes('\n')) return splitCheck(i, t); // Enter on phone keyboards, or pasted lines
-        b.text = t.value; fit(t); changed();
-      },
-      onkeydown: e => blockKey(e, i, t) });
-    if (b.type !== 'check') return t;
+    const check = b.type === 'check';
+    const { t, el } = lineEditor(b, { placeholder: check ? 'List item' : n.blocks.length === 1 ? 'Write a note' : '', 'aria-label': check ? 'List item' : 'Note text',
+      className: b.done ? 'done' : '', onfocus: () => { current = i; }, onkeydown: e => blockKey(e, i, t) },
+      () => check && b.text.includes('\n') ? (splitCheck(i), true) : false); // Enter on phone keyboards, or pasted lines
+    if (!check) return el;
     const tick = h('button', { type: 'button', role: 'checkbox', 'aria-checked': String(b.done), 'aria-label': 'Done: ' + (b.text || 'list item'), onclick: () => {
       b.done = !b.done; tick.setAttribute('aria-checked', b.done); tick.firstChild.classList.toggle('on', b.done); t.classList.toggle('done', b.done); changed(); } },
       h('span', { className: 'box' + (b.done ? ' on' : '') }));
-    return h('div', { className: 'check' }, tick, t,
+    return h('div', { className: 'check' }, tick, el,
       h('button', { type: 'button', className: 'rm', 'aria-label': 'Remove item', onclick: () => { n.blocks.splice(i, 1); if (!n.blocks.length) n.blocks.push({ type: 'text', text: '' }); changed(); renderBlocks(); } }, icon('x')));
   }));
   box.querySelectorAll('textarea').forEach(fit);
@@ -190,11 +356,11 @@ function renderBlocks(focus, caret) {
 }
 function focusBlock(i, end, caret) {
   const t = $('blocks').querySelectorAll('textarea')[i]; if (!t) return;
-  t.focus(); const at = end ? t.value.length : caret ?? 0; t.setSelectionRange(at, at);
+  t.focus(); if (end) t.setSelectionRange(t.value.length, t.value.length); else t.setRaw(caret ?? 0);
 }
-function splitCheck(i, t) {
-  const n = open, parts = t.value.split('\n'), done = n.blocks[i].done;
-  if (parts.every(p => !p.trim())) { n.blocks[i] = { type: 'text', text: '' }; changed(); return renderBlocks(i, 0); } // Enter on an empty item ends the list
+function splitCheck(i) {
+  const n = open, parts = n.blocks[i].text.split('\n'), done = n.blocks[i].done;
+  if (parts.length > 1 && parts.every(p => !p.trim())) { n.blocks[i] = { type: 'text', text: '' }; changed(); return renderBlocks(i, 0); } // Enter on an empty item ends the list
   n.blocks.splice(i, 1, ...parts.map((text, k) => ({ type: 'check', text, done: k ? false : done })));
   changed(); renderBlocks(i + parts.length - 1, 0);
 }
@@ -215,7 +381,7 @@ function mergeText(i) { // Join text block i with text neighbors, keeping the ca
 function toggleCheck() {
   const n = open, i = Math.min(current, n.blocks.length - 1), b = n.blocks[i], t = $('blocks').querySelectorAll('textarea')[i];
   if (b.type === 'check') { n.blocks[i] = { type: 'text', text: b.text }; changed(); return mergeText(i); }
-  const active = document.activeElement === t, s = active ? t.selectionStart : b.text.length, f = active ? t.selectionEnd : s;
+  const active = document.activeElement === t, s = active ? t.rawAt('start') : b.text.length, f = active ? t.rawAt('end') : s;
   const from = b.text.lastIndexOf('\n', s - 1) + 1; let to = b.text.indexOf('\n', f); if (to < 0) to = b.text.length;
   const out = [];
   if (from > 0) out.push({ type: 'text', text: b.text.slice(0, from - 1) });
@@ -243,6 +409,11 @@ sheet.addEventListener('click', e => { if (e.target === sheet) { const r = sheet
 const row = (ic, text, sub, onclick, cls = '') => h('button', { type: 'button', className: 'row ' + cls, onclick }, icon(ic), h('span', {}, text, sub ? h('small', {}, sub) : null));
 const closeBtn = () => h('div', { className: 'acts' }, h('button', { type: 'button', className: 'icon', onclick: () => sheet.close() }, 'Close'));
 
+function choice(title, list, key, then) {
+  const row = h('div', { className: 'choice', role: 'group', 'aria-label': title });
+  const paint = () => row.replaceChildren(...list.map(([id, name]) => h('button', { type: 'button', className: key === 'ink' ? 'ink-' + id : '', 'aria-pressed': String(settings[key] === id), onclick: () => { settings[key] = id; saveSettings(); paint(); then(); } }, key === 'ink' ? h('i', { className: 'drop' }) : null, name)));
+  paint(); return h('div', {}, h('h4', {}, title), row);
+}
 function menuSheet() {
   const live = [...notes.values()].filter(n => !n.deleted), bin = notes.size - live.length;
   const colors = h('div', { className: 'colors' });
@@ -251,6 +422,7 @@ function menuSheet() {
     row('open', 'Open a file', 'Add notes sent from another device', () => { sheet.close(); $('file').click(); }),
     row('send', 'Send whole notebook', 'Also a good way to back up', () => live.length ? sendSheet(live, 'Notebook') : toast('There are no notes to send yet.')),
     row('trash', 'Recently deleted', bin === 1 ? '1 note' : bin + ' notes', trashSheet),
+    choice('Note size', SIZES, 'size', () => { if (!open) render(); }), choice('Ink', INKS, 'ink', applyAppColor),
     h('h4', {}, 'App color'), colors, closeBtn());
 }
 function pictureSheet(pick) {
@@ -297,10 +469,10 @@ function importTexts(texts) {
   for (const text of texts) {
     let data; try { data = JSON.parse(text); } catch { bad++; continue; }
     if (!data || data.app !== 'notebook' || !Array.isArray(data.notes)) { bad++; continue; }
-    for (const raw of data.notes) {
-      const n = clean(raw); if (!n || isEmpty(n)) continue;
+    const incoming = data.notes.map(clean).filter(n => n && !isEmpty(n)).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).reverse();
+    for (const n of incoming) {
       if (have.has(fingerprint(n))) { same++; continue; }
-      n.id = newId(); n.deleted = 0; // Always a new copy, so nothing here is overwritten.
+      n.id = newId(); n.deleted = 0; n.order = topOrder(); // Always a new copy, so nothing here is overwritten.
       if (put(n)) { added++; have.add(fingerprint(n)); } else { notes.delete(n.id); failed++; }
     }
   }
@@ -336,6 +508,10 @@ $('menuBtn').append(icon('menu')); $('newBtn').append(icon('plus'), 'New');
 $('menuBtn').onclick = menuSheet; $('newBtn').onclick = newNote; $('search').oninput = render;
 addEventListener('popstate', () => { if (sheet.open) sheet.close(); finishClose(); });
 addEventListener('pagehide', flush);
+let lastWidth = innerWidth;
+addEventListener('resize', () => { if (innerWidth !== lastWidth && !open) render(); lastWidth = innerWidth; });
+$('notes').addEventListener('contextmenu', e => { if (moving) e.preventDefault(); }); // Press and hold moves a note
+addEventListener('dragstart', e => { if (e.target.closest && e.target.closest('.card')) e.preventDefault(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
 addEventListener('keydown', e => { if (e.key === 'Escape' && open && !sheet.open) history.back(); });
 addEventListener('storage', () => { // Another tab changed something: reload, but keep the note being edited here.
