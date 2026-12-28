@@ -1,4 +1,5 @@
 # Notebook
+<img width="401" height="862" alt="image" src="https://github.com/user-attachments/assets/92a139ec-0cdb-4792-9ad1-57bbe95607b2" />
 
 A dark graph paper notes app with Japanese-inspired line art. It runs in Chrome on Android, Windows and Linux, installs like a normal app and works offline. Each device keeps its own notes.
 
