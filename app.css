@@ -53,10 +53,10 @@ h2{font-size:14px;font-weight:500;color:#A3ADBC;margin:0 0 12px}
 main>h2{max-width:calc(var(--cols)*var(--c) + (var(--cols) - 1)*var(--gap));margin-left:auto;margin-right:auto}
 .n{position:relative;background:var(--p);color:var(--ink);font-family:var(--hand);border-radius:3px 9px 9px 3px;box-shadow:inset 3px 0 0 var(--a),4px 4px 0 -1px var(--p),4px 4px 0 0 var(--g),8px 8px 0 -1px var(--p),8px 8px 0 0 var(--g),13px 17px 22px #000c}
 .t,.w,.g{position:absolute;inset:0;border-radius:inherit;pointer-events:none}
-.g{background:linear-gradient(var(--g) 1px,transparent 1px) 0 0/100% var(--u),linear-gradient(90deg,var(--g) 1px,transparent 1px) 0 0/var(--u) 100%}
+.g{background:linear-gradient(var(--gl) 1px,transparent 1px) 0 0/100% var(--u),linear-gradient(90deg,var(--gl) 1px,transparent 1px) 0 0/var(--u) 100%}
 .t{background:url(papyrus.webp);opacity:var(--papyrus)}
 .w{background-size:cover;background-position:50% 100%;background-repeat:no-repeat;mix-blend-mode:screen;opacity:var(--watermark)}
-.card{--u:28px;isolation:isolate;min-width:0;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:pan-y}
+.card{--u:var(--graph,28px);isolation:isolate;min-width:0;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:pan-y}
 .card .w{inset:auto 0 0 auto;border-bottom-right-radius:inherit}
 .card:hover{filter:brightness(1.07)}
 .cover{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;cursor:inherit}
@@ -86,12 +86,12 @@ main>h2{max-width:calc(var(--cols)*var(--c) + (var(--cols) - 1)*var(--gap));marg
 #editor .bar .sp{flex:1}
 #editor .bar.foot{border:0;border-top:1px solid var(--l);justify-content:center;padding-bottom:max(6px,env(safe-area-inset-bottom))}
 .desk{flex:1;min-height:0;padding:16px 24px 24px 15px;display:flex;justify-content:center}
-.page{--u:28px;isolation:isolate;height:100%;width:100%}
+.page{--u:var(--graph,28px);isolation:isolate;height:100%;width:100%}
 .page .clip{position:absolute;inset:0;overflow:hidden;border-radius:inherit;pointer-events:none}
 .page .w{inset:auto 0 0;aspect-ratio:600/760;background-size:100% 100%;-webkit-mask:linear-gradient(transparent,#000 14%);mask:linear-gradient(transparent,#000 14%)}
 .page .w.i-coast{background-image:url(coast-tall.webp)}
 .scroll{position:absolute;inset:0 0 0 3px;overflow-y:auto;overscroll-behavior:contain;padding:28px 14px 84px 18px;border-radius:inherit;cursor:text;
- background:linear-gradient(var(--g) 1px,transparent 1px) 0 0/100% var(--u) local,linear-gradient(90deg,var(--g) 1px,transparent 1px) 0 0/var(--u) 100% local;scrollbar-width:thin;scrollbar-color:var(--g) transparent}
+ background:linear-gradient(var(--gl) 1px,transparent 1px) 0 0/100% var(--u) local,linear-gradient(90deg,var(--gl) 1px,transparent 1px) 0 0/var(--u) 100% local;scrollbar-width:thin;scrollbar-color:var(--g) transparent}
 .scroll textarea{display:block;width:100%;resize:none;border:0;outline:0;background:none;padding:0;margin:0;font-family:var(--hand);font-size:19px;line-height:28px;min-height:28px;overflow:hidden;field-sizing:content}
 .scroll textarea::placeholder{color:#C4C3BF;opacity:.75}
 .scroll .title{font-size:25px;color:var(--a);margin-bottom:28px}
@@ -150,3 +150,6 @@ dialog .notice{margin-bottom:10px}
 .bar .sp{min-width:0;overflow:hidden}.whobar{display:block;font-size:14px;color:#B4BCC8;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .whobar.hot{color:var(--k)}
 @media(max-width:699px){.tab{flex:1 1 0;padding:0 8px}.tab:last-child{flex:1.5 1 0}}
+.n{--gl:color-mix(in srgb,var(--g) var(--line,100%),var(--p))}
+.bar.foot .icon{min-width:38px;padding:0 8px}.bar.foot .sw{flex:0 1 40px;min-width:0}
+.choice{gap:6px}.choice button{min-width:0;padding:0 4px}

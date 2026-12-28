@@ -5,6 +5,7 @@ const COLORS = [['prussian','Prussian blue'],['sea','Sea blue'],['pine','Pine gr
 const PICS = [['pagoda','Pagoda'],['coast','Village'],['wave','Wave and Fuji'],['lanterns','Lanterns'],['serpent','Serpent'],['tea','Tea']];
 const INKS = [['rice','Rice paper'],['moon','Moonlight']];
 const SIZES = [['small','Small',62,6],['medium','Medium',76,4],['large','Large',100,2]]; // name, label, desktop square in px, phone columns
+const GRAPHS = [['fine','Fine',14,55],['small','Small',20,75],['medium','Medium',28,100],['large','Large',42,100]]; // name, label, square in px, line strength %
 const TABS = ['mine', 'ours', 'partner'];
 const KEY = 'notebook:note:', SETTINGS = 'notebook:settings', TRASH_DAYS = 30, MAX_FILE = 20e6;
 const $ = id => document.getElementById(id);
@@ -15,6 +16,7 @@ const ICONS = {
   users:'M9 11a3.2 3.2 0 1 0 0-6.4A3.2 3.2 0 0 0 9 11zM3 19c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5M16 5a3 3 0 0 1 0 5.8M17.5 13.8c2.1.6 3.5 2.5 3.5 5.2',
   copy:'M8 8h11v11H8zM5 15V5h10', file:'M6 3h8l4 4v14H6zM14 3v4h4',
   sync:'M5 10a7 7 0 0 1 12-3l2 2M19 5v4h-4M19 14a7 7 0 0 1-12 3l-2-2M5 19v-4h4',
+  graph:'M4 4h16v16H4zM9.3 4v16M14.7 4v16M4 9.3h16M4 14.7h16',
   open:'M4 19V6h6l2 2h8v11zM12 11v5M9.5 13.5h5', save:'M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14', restore:'M5 12a7 7 0 1 0 2-5M5 4v4h4'
 };
 function icon(name) {
@@ -34,7 +36,7 @@ function h(tag, props = {}, ...kids) {
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 
 /* ---------- Storage ---------- */
-let notes = new Map(), settings = { color: 'prussian', nextPic: 0, ink: 'rice', size: 'medium', tab: 'mine' }, open = null, dirty = false, saveTimer = 0;
+let notes = new Map(), settings = { color: 'prussian', nextPic: 0, ink: 'rice', size: 'medium', graph: 'medium', tab: 'mine' }, open = null, dirty = false, saveTimer = 0;
 
 const span = (v, max) => Number.isInteger(v) && v >= 2 && v <= max ? v : 0; // 0 means the usual size
 function clean(raw) { // Accept only known fields; anything from a file passes through here.
@@ -65,6 +67,7 @@ function load() {
   if (!COLORS.some(c => c[0] === settings.color)) settings.color = 'prussian';
   if (!INKS.some(c => c[0] === settings.ink)) settings.ink = 'rice';
   if (!SIZES.some(c => c[0] === settings.size)) settings.size = 'medium';
+  if (!GRAPHS.some(c => c[0] === settings.graph)) settings.graph = 'medium';
   if (!TABS.includes(settings.tab)) settings.tab = 'mine';
   // Notes from before notes could be moved start in the order they were shown: newest first.
   const unplaced = [...notes.values()].filter(n => n.order === null).sort((a, b) => a.updated - b.updated);
@@ -90,8 +93,16 @@ function swatches(current, pick, label) {
 function setAppColor(id) {
   settings.color = id; saveSettings(); applyAppColor();
 }
+function applyGraph() {
+  const g = GRAPHS.find(x => x[0] === settings.graph); document.body.style.setProperty('--graph', g[2] + 'px'); document.body.style.setProperty('--line', g[3] + '%');
+}
+function nextGraph() { // The quick button in an open note steps through the sizes
+  const i = GRAPHS.findIndex(x => x[0] === settings.graph), g = GRAPHS[(i + 1) % GRAPHS.length];
+  settings.graph = g[0]; saveSettings(); applyGraph(); toast('Graph paper: ' + g[1]);
+}
 function applyAppColor() {
   document.body.className = settings.color + ' ink-' + settings.ink;
+  applyGraph();
   $('appcolors').replaceChildren(...swatches(settings.color, setAppColor, 'App color'));
   document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.body).getPropertyValue('--h').trim();
 }
@@ -323,7 +334,8 @@ function renderEditor() {
     foot.replaceChildren(
       h('button', { type: 'button', className: 'icon', title: 'Checklist', 'aria-label': 'Checklist', onpointerdown: e => e.preventDefault(), onclick: toggleCheck }, icon('check')),
       ...swatches(n.color, c => { n.color = c; put(n); paint(); }, 'Note color'),
-      h('button', { type: 'button', className: 'icon', title: 'Picture', 'aria-label': 'Change picture', onclick: () => pictureSheet(p => { n.pic = p; put(n); paint(); }) }, icon('picture')));
+      h('button', { type: 'button', className: 'icon', title: 'Picture', 'aria-label': 'Change picture', onclick: () => pictureSheet(p => { n.pic = p; put(n); paint(); }) }, icon('picture')),
+      h('button', { type: 'button', className: 'icon', title: 'Graph paper size', 'aria-label': 'Change graph paper size', onpointerdown: e => e.preventDefault(), onclick: nextGraph }, icon('graph')));
   };
   const title = area(n.title, { className: 'title', placeholder: 'Title', 'aria-label': 'Title',
     oninput: () => { if (title.value.includes('\n')) title.value = title.value.replace(/\n+/g, ' '); n.title = title.value; fit(title); changed(); },
@@ -487,7 +499,7 @@ function menuSheet() {
     row('open', 'Open a file', 'Add notes sent from another device', () => { sheet.close(); $('file').click(); }),
     row('send', 'Send whole notebook', 'Also a good way to back up', () => live.length ? sendSheet(live, 'Notebook') : toast('There are no notes to send yet.')),
     row('trash', 'Recently deleted', bin === 1 ? '1 note' : bin + ' notes', trashSheet),
-    choice('Note size', SIZES, 'size', () => { if (!open) render(); }), choice('Ink', INKS, 'ink', applyAppColor),
+    choice('Note size', SIZES, 'size', () => { if (!open) render(); }), choice('Graph paper', GRAPHS, 'graph', applyGraph), choice('Ink', INKS, 'ink', applyAppColor),
     h('h4', {}, 'App color'), colors, closeBtn());
 }
 function shareSheet(n) {
