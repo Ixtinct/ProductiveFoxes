@@ -2,15 +2,6 @@
 
 A dark graph paper notes app with Japanese-inspired line art. It runs in Chrome on Android, Windows and Linux, installs like a normal app and works offline. Each device keeps its own notes.
 
-## Put it online with GitHub Pages
-
-1. Sign in at github.com and create a new **public** repository named `notebook`.
-2. On the new repository's page, choose **uploading an existing file**.
-3. Unzip this folder, open it, select everything inside it (including the `art`, `fonts` and `icons` folders) and drag it onto the page. `index.html` must sit at the top level, not inside another folder.
-4. Choose **Commit changes**.
-5. Go to **Settings > Pages**. Under **Build and deployment**, choose **Deploy from a branch**, then `main` and `/ (root)`, and save.
-6. After a minute or two, the app is at `https://YOUR-USERNAME.github.io/notebook/`.
-
 The repository and its pictures are public. Your notes are never uploaded to it.
 
 ## Install it
