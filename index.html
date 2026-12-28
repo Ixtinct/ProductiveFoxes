@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; base-uri 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; base-uri 'none'; object-src 'none'; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com">
 <meta name="theme-color" content="#0C1426">
 <meta name="color-scheme" content="dark">
 <title>Notebook</title>
@@ -27,6 +27,8 @@
 <div id="toast" role="status" hidden></div>
 <input id="file" type="file" accept=".txt,.json,text/plain,application/json" multiple hidden>
 <noscript>Notebook needs JavaScript turned on.</noscript>
+<script src="sync-config.js"></script>
+<script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

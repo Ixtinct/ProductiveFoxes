@@ -11,6 +11,7 @@ const ICONS = {
   back:'M15 5l-7 7 7 7', plus:'M12 5v14M5 12h14', x:'M6 6l12 12M18 6L6 18', menu:'M5 7h14M5 12h14M5 17h14',
   pin:'M9 4h6l-1 6 4 4H6l4-4zM12 14v6', send:'M4 12l16-8-6 16-3-7z', trash:'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
   check:'M4 5h7v7H4zM5.5 8.5l1.7 1.7L10 7M14 8.5h6M4 16h16M4 20h10', picture:'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9h.01',
+  sync:'M5 10a7 7 0 0 1 12-3l2 2M19 5v4h-4M19 14a7 7 0 0 1-12 3l-2-2M5 19v-4h4',
   open:'M4 19V6h6l2 2h8v11zM12 11v5M9.5 13.5h5', save:'M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14', restore:'M5 12a7 7 0 1 0 2-5M5 4v4h4'
 };
 function icon(name) {
@@ -64,12 +65,13 @@ function load() {
   const unplaced = [...notes.values()].filter(n => n.order === null).sort((a, b) => a.updated - b.updated);
   for (const n of unplaced) { n.order = topOrder(); put(n); }
 }
-function put(n) {
+function put(n) { const ok = store(n); Sync.changed(n.id); return ok; }
+function store(n) { // Save on this device only
   notes.set(n.id, n);
   try { localStorage.setItem(KEY + n.id, JSON.stringify(n)); return true; }
   catch { toast('Couldn’t save. Storage is full or blocked. Send a copy of this note before closing.'); return false; }
 }
-function drop(id) { notes.delete(id); try { localStorage.removeItem(KEY + id); } catch {} }
+function drop(id) { Sync.dropped(id); notes.delete(id); try { localStorage.removeItem(KEY + id); } catch {} }
 function saveSettings() { try { localStorage.setItem(SETTINGS, JSON.stringify(settings)); } catch {} }
 const topOrder = () => Math.min(1, ...[...notes.values()].filter(n => n.order !== null).map(n => n.order)) - 1;
 const isEmpty = n => !n.title.trim() && n.blocks.every(b => !b.text.trim());
@@ -402,7 +404,7 @@ function deleteOpen() {
 /* ---------- Sheets ---------- */
 const sheet = $('sheet');
 function showSheet(title, ...kids) {
-  sheet.replaceChildren(h('h3', { id: 'sheetTitle' }, title), ...kids);
+  sheet.replaceChildren(h('h3', { id: 'sheetTitle' }, title), ...kids.filter(Boolean));
   if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0;
 }
 sheet.addEventListener('click', e => { if (e.target === sheet) { const r = sheet.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) sheet.close(); } });
@@ -418,7 +420,7 @@ function menuSheet() {
   const live = [...notes.values()].filter(n => !n.deleted), bin = notes.size - live.length;
   const colors = h('div', { className: 'colors' });
   const paint = () => colors.replaceChildren(...swatches(settings.color, c => { setAppColor(c); paint(); }, 'App color')); paint();
-  showSheet('Menu',
+  showSheet('Menu', Sync.menuRow(),
     row('open', 'Open a file', 'Add notes sent from another device', () => { sheet.close(); $('file').click(); }),
     row('send', 'Send whole notebook', 'Also a good way to back up', () => live.length ? sendSheet(live, 'Notebook') : toast('There are no notes to send yet.')),
     row('trash', 'Recently deleted', bin === 1 ? '1 note' : bin + ' notes', trashSheet),
@@ -437,7 +439,7 @@ function trashSheet() {
       h('button', { type: 'button', className: 'icon danger', 'aria-label': 'Erase forever: ' + label(n), title: 'Erase forever', onclick: () => eraseSheet(n) }, icon('trash')))), closeBtn());
 }
 function eraseSheet(n) {
-  showSheet('Erase this note?', h('p', {}, `“${label(n)}” will be gone for good on this device.`),
+  showSheet('Erase this note?', h('p', {}, `“${label(n)}” will be gone for good${Sync.on ? ' on all your devices' : ' on this device'}.`),
     h('div', { className: 'acts' }, h('button', { type: 'button', className: 'icon', onclick: trashSheet }, 'Keep it'),
       h('button', { type: 'button', className: 'icon danger', onclick: () => { drop(n.id); trashSheet(); } }, icon('trash'), 'Erase')));
 }
@@ -514,11 +516,11 @@ $('notes').addEventListener('contextmenu', e => { if (moving) e.preventDefault()
 addEventListener('dragstart', e => { if (e.target.closest && e.target.closest('.card')) e.preventDefault(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
 addEventListener('keydown', e => { if (e.key === 'Escape' && open && !sheet.open) history.back(); });
-addEventListener('storage', () => { // Another tab changed something: reload, but keep the note being edited here.
+addEventListener('storage', e => { if (e.key && !e.key.startsWith(KEY) && e.key !== SETTINGS) return; // Another tab changed something: reload, but keep the note being edited here.
   const mine = open; load(); if (mine) notes.set(mine.id, mine); applyAppColor(); if (!mine) render();
 });
 load();
-for (const n of [...notes.values()]) if (n.deleted && Date.now() - n.deleted > TRASH_DAYS * 864e5) drop(n.id);
+if (!localStorage.getItem('notebook:owner')) for (const n of [...notes.values()]) if (n.deleted && Date.now() - n.deleted > TRASH_DAYS * 864e5) { notes.delete(n.id); try { localStorage.removeItem(KEY + n.id); } catch {} }
 if (history.state) history.replaceState(null, '');
 applyAppColor(); render();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -527,3 +529,4 @@ if (new URLSearchParams(location.search).has('shared')) (async () => { // Files 
   history.replaceState(null, '', location.pathname);
   try { const c = await caches.open('notebook-inbox'), r = await c.match('shared'); if (r) { const t = await r.json(); await c.delete('shared'); importTexts(t); } } catch { toast('Couldn’t open the shared file.'); }
 })();
+Sync.start();
