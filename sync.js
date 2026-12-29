@@ -95,14 +95,14 @@ const Sync = (() => {
         for (const [id, r] of remote) {
           if (r.gone || r.deleted || r.from || notes.has(id) || gone.has(id)) continue;
           const i = loose.findIndex(n => fingerprint(n) === fingerprint(pick({ id, ...r }))); if (i < 0) continue;
-          const n = loose.splice(i, 1)[0]; notes.delete(n.id); try { localStorage.removeItem(KEY + n.id); } catch {}
+          const n = loose.splice(i, 1)[0]; notes.delete(n.id); try { localStorage.removeItem(KEY + n.id); const past = localStorage.getItem(HISTORY + n.id); if (past) { localStorage.setItem(HISTORY + id, past); localStorage.removeItem(HISTORY + n.id); } } catch {}
           touched = true; n.id = id; store(n);
         }
       }
       for (const [id, r] of remote) receive(id, r);
       for (const n of notes.values()) if (here(n) && (!base.has(n.id) || !same(pick(n), base.get(n.id).data))) queue.add(n.id);
       for (const id of base.keys()) if (!notes.has(id)) setGone(id, true); // Erased while signed out
-      for (const n of [...notes.values()]) if (here(n) && n.deleted && Date.now() - n.deleted > TRASH_DAYS * 864e5) drop(n.id);
+      for (const n of expired()) if (here(n)) drop(n.id);
       ready = true; dead = '';
     }
     async function send(id) {
@@ -227,7 +227,7 @@ const Sync = (() => {
   function close() { session++; for (const c of both) c.close(); if (stopPeople) stopPeople(); stopPeople = null; people = new Map(); clearTimeout(retry); clearInterval(beat); }
   function wipe() { // Clear this device only. Nothing is erased from the account.
     for (const id of [...notes.keys()]) { notes.delete(id); try { localStorage.removeItem(KEY + id); } catch {} }
-    for (const k of Object.keys(localStorage)) if (k.startsWith(BASE) || k.startsWith(GONE)) localStorage.removeItem(k);
+    for (const k of Object.keys(localStorage)) if (k.startsWith(BASE) || k.startsWith(GONE) || k.startsWith(HISTORY)) localStorage.removeItem(k);
     localStorage.removeItem(OWNER); render();
   }
   function signedIn(u) {

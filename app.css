@@ -153,3 +153,5 @@ dialog .notice{margin-bottom:10px}
 .n{--gl:color-mix(in srgb,var(--g) var(--line,100%),var(--p))}
 .bar.foot .icon{min-width:38px;padding:0 8px}.bar.foot .sw{flex:0 1 40px;min-width:0}
 .choice{gap:6px}.choice button{min-width:0;padding:0 4px}
+.whobar:empty{display:none}
+@media(max-width:699px){.wide-only{display:none}#editor .bar:not(.foot){flex-wrap:wrap}.whobar{order:9;flex:1 0 100%;padding:2px 0 4px}}

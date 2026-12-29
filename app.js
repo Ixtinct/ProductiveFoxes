@@ -7,7 +7,7 @@ const INKS = [['rice','Rice paper'],['moon','Moonlight']];
 const SIZES = [['small','Small',62,6],['medium','Medium',76,4],['large','Large',100,2]]; // name, label, desktop square in px, phone columns
 const GRAPHS = [['fine','Fine',14,55],['small','Small',20,75],['medium','Medium',28,100],['large','Large',42,100]]; // name, label, square in px, line strength %
 const TABS = ['mine', 'ours', 'partner'];
-const KEY = 'notebook:note:', SETTINGS = 'notebook:settings', TRASH_DAYS = 30, MAX_FILE = 20e6;
+const KEY = 'notebook:note:', SETTINGS = 'notebook:settings', HISTORY = 'notebook:history:', VERSIONS = 15, TRASH_DAYS = 30, TRASH_KEEP = 10, MAX_FILE = 20e6;
 const $ = id => document.getElementById(id);
 const ICONS = {
   back:'M15 5l-7 7 7 7', plus:'M12 5v14M5 12h14', x:'M6 6l12 12M18 6L6 18', menu:'M5 7h14M5 12h14M5 17h14',
@@ -16,6 +16,7 @@ const ICONS = {
   users:'M9 11a3.2 3.2 0 1 0 0-6.4A3.2 3.2 0 0 0 9 11zM3 19c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5M16 5a3 3 0 0 1 0 5.8M17.5 13.8c2.1.6 3.5 2.5 3.5 5.2',
   copy:'M8 8h11v11H8zM5 15V5h10', file:'M6 3h8l4 4v14H6zM14 3v4h4',
   sync:'M5 10a7 7 0 0 1 12-3l2 2M19 5v4h-4M19 14a7 7 0 0 1-12 3l-2-2M5 19v-4h4',
+  history:'M4 12a8 8 0 1 0 2.6-5.9L4 8.5M4 4v4.5h4.5M12 8v4.5l3 1.8',
   graph:'M4 4h16v16H4zM9.3 4v16M14.7 4v16M4 9.3h16M4 14.7h16',
   open:'M4 19V6h6l2 2h8v11zM12 11v5M9.5 13.5h5', save:'M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14', restore:'M5 12a7 7 0 1 0 2-5M5 4v4h4'
 };
@@ -75,14 +76,42 @@ function load() {
 }
 function put(n) { const ok = store(n); Sync.changed(n.id); return ok; }
 function store(n) { // Save on this device only
+  try { remember(n); } catch { /* history is a bonus; it must never get in the way of saving */ }
   notes.set(n.id, n);
-  try { localStorage.setItem(KEY + n.id, JSON.stringify(n)); return true; }
+  const text = JSON.stringify(n);
+  try { localStorage.setItem(KEY + n.id, text); return true; } catch { for (const k of Object.keys(localStorage)) if (k.startsWith(HISTORY)) localStorage.removeItem(k); } // Make room and try again
+  try { localStorage.setItem(KEY + n.id, text); return true; }
   catch { toast('Couldn’t save. Storage is full or blocked. Send a copy of this note before closing.'); return false; }
 }
-function drop(id) { Sync.dropped(id); notes.delete(id); try { localStorage.removeItem(KEY + id); } catch {} }
+function drop(id) { Sync.dropped(id); try { localStorage.removeItem(HISTORY + id); } catch {} notes.delete(id); try { localStorage.removeItem(KEY + id); } catch {} }
 function saveSettings() { try { localStorage.setItem(SETTINGS, JSON.stringify(settings)); } catch {} }
 const topOrder = () => Math.min(1, ...[...notes.values()].filter(n => n.order !== null).map(n => n.order)) - 1;
 const tabOf = n => n.space === 'ours' ? 'ours' : n.from ? 'partner' : 'mine';
+// Notes the recycling bin may erase: older than 30 days, and not among the last 10 deleted.
+// Mine and Ours are counted separately, so both people's devices agree about shared notes.
+const expired = () => ['', 'ours'].flatMap(space => [...notes.values()].filter(n => n.deleted && n.space === space).sort((a, b) => b.deleted - a.deleted).slice(TRASH_KEEP)).filter(n => Date.now() - n.deleted > TRASH_DAYS * 864e5);
+
+/* ---------- History: what a note said before something was removed. Kept on this device. ---------- */
+const settled = new Map(); // Note id -> its text before the current burst of editing
+const linesOf = v => [v.title, ...v.blocks.flatMap(b => b.text.split('\n'))].map(x => x.trim()).filter(Boolean);
+const missing = (was, now) => { const all = linesOf(now); return linesOf(was).filter(x => !all.some(y => y.includes(x))); };
+function versions(id) { try { const v = JSON.parse(localStorage.getItem(HISTORY + id)); return Array.isArray(v) ? v : []; } catch { return []; } } // Newest first
+function keepVersion(id, v) {
+  const list = versions(id); if (list[0] && !missing(v, list[0]).length) return; // Already covered
+  list.unshift({ at: Date.now(), title: v.title, blocks: v.blocks });
+  let text = JSON.stringify(list.slice(0, VERSIONS)); while (text.length > 2e5 && list.length > 1) { list.pop(); text = JSON.stringify(list.slice(0, VERSIONS)); }
+  if (text.length < 4e5) localStorage.setItem(HISTORY + id, text);
+}
+function remember(n) {
+  const old = JSON.parse(localStorage.getItem(KEY + n.id)); if (!old || old.title === n.title && Merge.same(old.blocks, n.blocks)) return;
+  let s = settled.get(n.id); const now = Date.now();
+  if (!s || now - s.at > 20000) settled.set(n.id, s = { was: { title: old.title, blocks: old.blocks } }); s.at = now;
+  // Fixing a typo isn't worth a version. Losing a line, or a good part of one, is.
+  const kept = linesOf(n), real = was => { const fewer = kept.length < linesOf(was).length;
+    return x => fewer ? x.length > 1 : x.length - Math.max(0, ...kept.map(y => { const [p, q] = Merge.ends(x, y); return p + q; })) >= 4; };
+  if (missing(s.was, n).some(real(s.was))) keepVersion(n.id, s.was);
+  if (missing(old, n).some(real(old))) keepVersion(n.id, old); // Added and removed within the same burst
+}
 const isEmpty = n => !n.title.trim() && n.blocks.every(b => !b.text.trim());
 const fingerprint = n => JSON.stringify([n.title, n.blocks]);
 
@@ -321,7 +350,8 @@ function area(value, props) {
 let ui = null; // Parts of the open note that can change while it is open
 function renderEditor() {
   const n = open, ed = $('editor');
-  const pin = h('button', { type: 'button', className: 'icon' + (n.pinned ? ' on' : ''), 'aria-pressed': String(n.pinned), onclick: () => { n.pinned = !n.pinned; put(n); pin.classList.toggle('on', n.pinned); pin.setAttribute('aria-pressed', n.pinned); } }, icon('pin'), 'Pin');
+  const pin = h('button', { type: 'button', className: 'icon' + (n.pinned ? ' on' : ''), 'aria-pressed': String(n.pinned), onclick: () => { n.pinned = !n.pinned; put(n); pin.classList.toggle('on', n.pinned); pin.setAttribute('aria-pressed', n.pinned); } }, icon('pin'), h('span', { className: 'wide-only' }, 'Pin'));
+  pin.setAttribute('aria-label', 'Pin'); pin.title = 'Pin';
   const page = h('div', { className: 'n page' });
   const scroll = h('div', { className: 'scroll', onclick: e => { if (e.target === scroll) focusBlock(n.blocks.length - 1, true); } });
   const foot = h('div', { className: 'bar foot' });
@@ -343,8 +373,9 @@ function renderEditor() {
   scroll.append(title, h('div', { id: 'blocks' }));
   ed.replaceChildren(
     h('div', { className: 'bar' },
-      h('button', { type: 'button', className: 'icon', onclick: () => history.back() }, icon('back'), 'Notes'), h('span', { className: 'sp' }, who), pin,
+      h('button', { type: 'button', className: 'icon', onclick: () => history.back() }, icon('back'), 'Notes'), h('span', { className: 'sp' }), who, h('span', { className: 'sp' }), pin,
       h('button', { type: 'button', className: 'icon accent', onclick: () => { flush(); isEmpty(n) ? toast('Write something first, then share it.') : shareSheet(n); } }, icon('send'), 'Share'),
+      h('button', { type: 'button', className: 'icon', title: 'History', 'aria-label': 'History: bring back deleted items', onclick: () => { flush(); historySheet(n); } }, icon('history')),
       h('button', { type: 'button', className: 'icon', title: 'Delete', 'aria-label': 'Delete note', onclick: deleteOpen }, icon('trash'))),
     h('div', { className: 'desk' }, page), foot);
   ui = { n, paint, title }; paint(); renderBlocks(); fit(title);
@@ -498,7 +529,7 @@ function menuSheet() {
   showSheet('Menu', Sync.menuRow(),
     row('open', 'Open a file', 'Add notes sent from another device', () => { sheet.close(); $('file').click(); }),
     row('send', 'Send whole notebook', 'Also a good way to back up', () => live.length ? sendSheet(live, 'Notebook') : toast('There are no notes to send yet.')),
-    row('trash', 'Recently deleted', bin === 1 ? '1 note' : bin + ' notes', trashSheet),
+    row('trash', 'Recycling bin', bin === 1 ? '1 note' : bin + ' notes', trashSheet),
     choice('Note size', SIZES, 'size', () => { if (!open) render(); }), choice('Graph paper', GRAPHS, 'graph', applyGraph), choice('Ink', INKS, 'ink', applyAppColor),
     h('h4', {}, 'App color'), colors, closeBtn());
 }
@@ -520,8 +551,27 @@ function shareSheet(n) {
 function rehome(n, space) { // Moving between Mine and Ours gives the note a new id, so the two places never mix
   flush(); const old = n.id, was = n.space, left = { ...structuredClone(n), deleted: Date.now(), pinned: false };
   Object.assign(n, { id: newId(), space, from: '', seen: false, by: '', order: topOrder(), updated: Date.now() }); put(n);
+  const past = localStorage.getItem(HISTORY + old); if (past) try { localStorage.setItem(HISTORY + n.id, past); } catch {}
   if (was === 'ours') put(clean(left)); else drop(old); // Leaving Ours: it stays in Recently deleted for a while
   Sync.editing(space === 'ours' ? n.id : '');
+}
+function when(at) {
+  const d = new Date(at), t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), day = x => new Date(x).toDateString();
+  return day(at) === day(Date.now()) ? 'Today, ' + t : day(at) === day(Date.now() - 864e5) ? 'Yesterday, ' + t : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ', ' + t;
+}
+function historySheet(n) {
+  const list = versions(n.id), now = linesOf(n), seen = new Set(), items = [];
+  for (const v of list) for (const b of v.blocks) { // Every line that used to be here and isn't anymore, once each
+    const text = b.text.split('\n').filter(x => { const y = x.trim(); if (!y || seen.has(y) || now.some(z => z.includes(y))) return false; seen.add(y); return true; }).join('\n');
+    if (text) items.push({ at: v.at, block: { ...b, text } });
+  }
+  const show = blocks => { n.blocks = blocks; changed(); flush(); renderBlocks(); };
+  const back = i => { show([...n.blocks.filter((b, k) => b.text.trim() || k < n.blocks.length - 1), { ...i.block }]); historySheet(n); toast('Put back at the end of the note.'); };
+  const restore = v => { try { keepVersion(n.id, { title: n.title, blocks: structuredClone(n.blocks) }); } catch {} n.title = ui.title.value = v.title; fit(ui.title); show(structuredClone(v.blocks)); sheet.close(); toast('Earlier version restored. What you had is in History.'); };
+  const act = (name, fn) => h('button', { type: 'button', className: 'icon accent', onclick: fn }, icon('restore'), name), short = t => t.length > 90 ? t.slice(0, 90) + '…' : t, plain = t => shownText(pieces(t));
+  showSheet('History', h('p', {}, list.length ? 'Kept on this device only.' : 'Nothing yet. When something is removed from this note, you can bring it back from here.'),
+    items.length ? h('h4', {}, 'Deleted or changed') : null, ...items.slice(0, 25).map(i => h('div', { className: 'row' }, h('span', {}, short(plain(i.block.text)), h('small', {}, when(i.at))), act('Put back', () => back(i)))),
+    list.length ? h('h4', {}, 'Whole note, earlier') : null, ...list.map(v => h('div', { className: 'row' }, h('span', {}, when(v.at), h('small', {}, short(linesOf(v).map(plain).join(', ')))), act('Restore', () => restore(v)))), closeBtn());
 }
 function pictureSheet(pick) {
   const grid = h('div', { className: 'pics' }, ...PICS.map(([id, name]) => h('button', { type: 'button', className: 'pic', 'aria-pressed': String(open.pic === id), onclick: () => { pick(id); sheet.close(); } }, h('i', { className: 'i-' + id }), h('b', {}, name))));
@@ -529,7 +579,7 @@ function pictureSheet(pick) {
 }
 function trashSheet() {
   const bin = [...notes.values()].filter(n => n.deleted).sort((a, b) => b.deleted - a.deleted);
-  showSheet('Recently deleted', h('p', {}, bin.length ? `Notes are erased ${TRASH_DAYS} days after you delete them.` : 'Nothing here.'),
+  showSheet('Recycling bin', h('p', {}, bin.length ? `Your last ${TRASH_KEEP} deleted notes always stay here. Older ones are erased after ${TRASH_DAYS} days.` : 'Nothing here.'),
     ...bin.map(n => h('div', { className: 'row' }, h('span', {}, label(n), n.space === 'ours' ? h('small', {}, 'From Ours') : ''),
       h('button', { type: 'button', className: 'icon accent', onclick: () => { n.deleted = 0; put(n); render(); trashSheet(); } }, icon('restore'), 'Restore'),
       h('button', { type: 'button', className: 'icon danger', 'aria-label': 'Erase forever: ' + label(n), title: 'Erase forever', onclick: () => eraseSheet(n) }, icon('trash')))), closeBtn());
@@ -616,7 +666,8 @@ addEventListener('storage', e => { if (e.key && !e.key.startsWith(KEY) && e.key 
   const mine = open; load(); if (mine) notes.set(mine.id, mine); applyAppColor(); if (!mine) render();
 });
 load();
-if (!localStorage.getItem('notebook:owner')) for (const n of [...notes.values()]) if (n.deleted && Date.now() - n.deleted > TRASH_DAYS * 864e5) { notes.delete(n.id); try { localStorage.removeItem(KEY + n.id); } catch {} }
+if (!localStorage.getItem('notebook:owner')) for (const n of expired()) { notes.delete(n.id); try { localStorage.removeItem(KEY + n.id); } catch {} }
+for (const k of Object.keys(localStorage)) if (k.startsWith(HISTORY) && !notes.has(k.slice(HISTORY.length))) localStorage.removeItem(k); // Left over from erased notes
 if (history.state) history.replaceState(null, '');
 applyAppColor(); render();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
